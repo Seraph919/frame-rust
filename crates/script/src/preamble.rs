@@ -766,6 +766,19 @@ globalThis.__weDispatchMedia = function(propsEvent, playbackState, positionSec, 
     }
 };
 
+globalThis.__weDispatchMediaTimeline = function(positionSec, durationSec) {
+    const timelineEvent = {
+        position: Number(positionSec) || 0,
+        duration: Number(durationSec) || 0,
+    };
+    for (let i = 0; i < globalThis.__weScripts.length; i++) {
+        const rec = globalThis.__weScripts[i];
+        if (rec && rec.mediaTimelineChanged) {
+            try { rec.mediaTimelineChanged(timelineEvent); } catch (_) {}
+        }
+    }
+};
+
 globalThis.__weDispatchCursorDown = function(wx, wy, wz) {
     globalThis.input.cursorLeftDown = true;
     const ev = {

@@ -175,6 +175,113 @@ one 1920×1080 output at 60 Hz and 125% scale:
 Live2D, animated scene content, physical multi-monitor hotplug, mixed scales
 and live scale changes have not been verified on Hyprland.
 
+## Media-aware scenes (MPRIS)
+
+On Linux, scenes exporting SceneScript media callbacks receive metadata,
+playback state and timeline updates from MPRIS-compatible media players through
+the user session D-Bus. The implementation is shared by the GNOME and layer-shell
+Wayland hosts; native compositor verification is still pending. The monitor starts
+only when a scene uses a media callback.
+
+Players are discovered in the background. A playing player takes precedence
+over paused or stopped players; the current player remains selected among
+equally ranked players. Title, artist, album and album artist are exposed when
+published by the player. Positions and durations are in seconds. Updates are
+normally delivered within one polling interval (500 ms); player or bus errors
+can delay them. Missing optional metadata fields are left empty; when no eligible
+player is available, the monitor reports empty metadata and a stopped state.
+The monitor retries after session bus failures; it does not need administrator
+privileges.
+
+Artwork, transport controls, web media integration and `run-music` are not
+supported on Linux. The monitor does not change the player's playback or
+download any data.
+
+### Verification
+
+Run the Linux tests, then exercise the real D-Bus protocol on an isolated bus
+with synthetic players (requires `dbus-run-session` from `dbus`):
+
+```sh
+cargo test --locked -p frame-audio
+dbus-run-session -- env FRAME_TEST_PRIVATE_MPRIS=1 cargo test --locked -p frame-audio --test mpris -- --ignored --nocapture
+cargo test --locked -p frame-script media_timeline
+```
+
+For a native Wayland check, create this minimal scene (no proprietary assets
+needed):
+
+```sh
+scene_dir=$(mktemp -d)
+cat > "$scene_dir/scene.json" <<'JSON'
+{
+  "general": {
+    "orthogonalprojection": {"width": 960, "height": 540},
+    "clearcolor": "0.05 0.1 0.15"
+  },
+  "objects": [
+    {
+      "id": 1, "name": "Media metadata", "origin": "480 320 0",
+      "size": "900 80", "pointsize": 8, "horizontalalign": "center",
+      "verticalalign": "center", "color": "1 1 1", "alpha": 1,
+      "text": {
+        "value": "No media reported",
+        "script": "let info = 'No media reported';\nexport function mediaPropertiesChanged(e) { info = e.title ? e.title + (e.artist ? ' - ' + e.artist : '') : 'No media reported'; }\nexport function update() { return info; }"
+      }
+    },
+    {
+      "id": 2, "name": "Playback state", "origin": "480 250 0",
+      "size": "900 60", "pointsize": 8, "horizontalalign": "center",
+      "verticalalign": "center", "color": "1 1 1", "alpha": 1,
+      "text": {
+        "value": "Stopped",
+        "script": "let status = 'Stopped';\nexport function mediaPlaybackChanged(e) { status = e.isPlaying() ? 'Playing' : e.isPaused() ? 'Paused' : 'Stopped'; }\nexport function update() { return status; }"
+      }
+    },
+    {
+      "id": 3, "name": "Media timeline", "origin": "480 180 0",
+      "size": "900 60", "pointsize": 8, "horizontalalign": "center",
+      "verticalalign": "center", "color": "1 1 1", "alpha": 1,
+      "text": {
+        "value": "0 / 0 s",
+        "script": "let timeline = '0 / 0 s';\nexport function mediaTimelineChanged(e) { timeline = Math.floor(e.position) + ' / ' + Math.floor(e.duration) + ' s'; }\nexport function update() { return timeline; }"
+      }
+    }
+  ]
+}
+JSON
+cargo build --locked -p frame-tools
+target/debug/frame-tools run-scene "$scene_dir" --monitor eDP-1
+```
+
+Replace `eDP-1` with your output name. Start with no active MPRIS players.
+Optionally install `playerctl` on Arch Linux to inspect player metadata and
+playback state independently of the wallpaper:
+
+```sh
+sudo pacman -S --needed playerctl
+playerctl --list-all
+```
+
+In a separate media player, start a local track the player exposes via MPRIS.
+Verify the following on the wallpaper:
+
+- The title and artist match `playerctl metadata`, state is Playing, and
+  the displayed position advances while the duration remains stable.
+- Pause and resume playback: state changes and the position stops and resumes.
+- Seek to another position without changing tracks: the displayed position
+  changes without waiting for new metadata.
+- Change tracks: title, artist and timeline update.
+- Quit the player: the wallpaper returns to its empty, stopped state.
+- Press Ctrl+C in the frame-rust terminal: the wallpaper disappears and media
+  playback is unaffected.
+
+On systems with multiple MPRIS players, use `playerctl --player NAME` to inspect
+each one and verify the selection policy. If no player appears, check that
+`DBUS_SESSION_BUS_ADDRESS` is present in the wallpaper's session and that the
+player actually implements MPRIS. Report desktop checks separately from the
+isolated D-Bus tests; a headless test cannot establish compositor behavior.
+
 ## Limitations
 
 - On GNOME, scene/Live2D/color/video wallpapers run through the desktop host above.
@@ -182,12 +289,12 @@ and live scale changes have not been verified on Hyprland.
   are unsupported. On layer-shell, global cursor tracking is also unavailable.
   Hyprland support is experimental; see the verification coverage above.
 - Embedded MP4 scene textures are unsupported.
-- WASAPI loopback capture, other-application audio detection and SMTC media
-  metadata are unsupported. FFT processing and scene sound decoding remain
-  available; physical Linux audio output is not part of this compatibility slice.
+- WASAPI loopback capture and other-application audio detection are unsupported.
+  Media-aware scenes use MPRIS instead of SMTC. FFT processing and scene sound
+  decoding remain available; physical Linux audio output is not part of this compatibility slice.
 - Linux text rendering uses scene fonts or common system fallback fonts.
   Text metrics may differ from Windows fonts.
 - No Linux UI, X11 integration, PipeWire, or packaging.
 
-Multi-monitor spanning and compositor-specific pause and media integration remain
+Multi-monitor spanning and compositor-specific pause policies remain
 out of scope.

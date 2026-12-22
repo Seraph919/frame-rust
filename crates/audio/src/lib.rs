@@ -4,7 +4,11 @@
 pub mod fft;
 #[cfg(target_os = "linux")]
 mod linux;
-#[cfg_attr(not(windows), path = "media_unsupported.rs")]
+#[cfg_attr(target_os = "linux", path = "mpris.rs")]
+#[cfg_attr(
+    all(not(windows), not(target_os = "linux")),
+    path = "media_unsupported.rs"
+)]
 pub mod media;
 mod media_types;
 pub mod sound;
@@ -13,8 +17,7 @@ pub mod wasapi;
 
 pub use fft::{AudioSpectrumSnapshot, BANDS_PER_CHANNEL, FFT_SIZE, SpectrumAnalyzer};
 #[cfg(target_os = "linux")]
-pub use linux::{OtherAudioMonitor, SmtcMediaMonitor, WasapiLoopbackCapture};
-#[cfg(not(target_os = "linux"))]
+pub use linux::{OtherAudioMonitor, WasapiLoopbackCapture};
 pub use media::SmtcMediaMonitor;
 pub use media::{
     MediaMetadataSnapshot, MediaPlaybackState, MediaSourceFilter, MediaTransportCommand,

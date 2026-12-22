@@ -1,13 +1,6 @@
-//! Linux placeholders for loopback capture, other-app audio detection and media session
-//! monitoring until the PipeWire / MPRIS slice lands.
-//!
-//! These types keep the same names and method signatures as the Windows `WasapiLoopbackCapture`,
-//! `OtherAudioMonitor` and `SmtcMediaMonitor` so `frame-tools` compiles unchanged. They never
-//! start a thread: the spectrum is always silent, no other app is ever reported as playing and
-//! no media session is ever reported.
+//! Linux placeholders for loopback capture and other-app audio detection until PipeWire support.
 
 use crate::fft::AudioSpectrumSnapshot;
-use crate::media::{MediaMetadataSnapshot, MediaSourceFilter, MediaTransportCommand};
 
 /// Linux placeholder for the WASAPI loopback capture; always reports a silent spectrum.
 pub struct WasapiLoopbackCapture;
@@ -60,56 +53,9 @@ impl OtherAudioMonitor {
     pub fn stop(&mut self) {}
 }
 
-/// Linux placeholder for the media session monitor; never reports a media session.
-pub struct SmtcMediaMonitor;
-
-impl SmtcMediaMonitor {
-    /// Returns a placeholder monitor (MPRIS media info is a later slice).
-    #[must_use]
-    pub fn start() -> Self {
-        Self::start_with_options(MediaSourceFilter::All, false, false)
-    }
-
-    /// Returns a placeholder monitor accepting source filter and artwork options.
-    #[must_use]
-    pub fn start_with_options(
-        _source_filter: MediaSourceFilter,
-        _fetch_artwork: bool,
-        _exclude_browsers: bool,
-    ) -> Self {
-        tracing::debug!("media session monitoring is not supported on Linux yet");
-        Self
-    }
-
-    /// No-op on Linux until MPRIS transport support lands.
-    pub fn send_transport(&self, _cmd: MediaTransportCommand) {}
-
-    /// Always returns `None`; `last_rev` is left untouched.
-    #[must_use]
-    pub fn snapshot_if_changed(&self, _last_rev: &mut u64) -> Option<MediaMetadataSnapshot> {
-        None
-    }
-
-    /// Always returns `None`; `last_rev` is left untouched.
-    #[must_use]
-    pub fn timeline_if_changed(&self, _last_rev: &mut u64) -> Option<(f64, f64)> {
-        None
-    }
-
-    /// Returns the default stopped snapshot with empty metadata.
-    #[must_use]
-    pub fn latest(&self) -> MediaMetadataSnapshot {
-        MediaMetadataSnapshot::default()
-    }
-
-    /// Does nothing (there is no background thread to stop).
-    pub fn stop(&mut self) {}
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::MediaMetadataSnapshot;
 
     #[test]
     fn loopback_capture_is_always_silent() {
@@ -124,15 +70,5 @@ mod tests {
     #[test]
     fn other_audio_monitor_never_reports_playback() {
         assert!(!OtherAudioMonitor::start().is_other_app_playing());
-    }
-
-    #[test]
-    fn media_monitor_never_reports_changes() {
-        let m = SmtcMediaMonitor::start();
-        let mut rev = 0_u64;
-        assert!(m.snapshot_if_changed(&mut rev).is_none());
-        assert!(m.timeline_if_changed(&mut rev).is_none());
-        assert_eq!(m.latest(), MediaMetadataSnapshot::default());
-        assert_eq!(rev, 0);
     }
 }

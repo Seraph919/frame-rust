@@ -608,8 +608,13 @@ pub(crate) fn cmd_run_scene(args: &[String]) -> Result<(), String> {
         rep.uncompressed_textures,
         rep.we_shaders_compiled
     );
+    let media_backend = if cfg!(target_os = "linux") {
+        "MPRIS"
+    } else {
+        "SMTC"
+    };
     println!(
-        "Target FPS   : {fps} | Monitors: {} | Audio: {} | Media(SMTC): {}",
+        "Target FPS   : {fps} | Monitors: {} | Audio: {} | Media({media_backend}): {}",
         bundle.surfaces.len(),
         if muted {
             "muted".to_string()
@@ -626,6 +631,8 @@ pub(crate) fn cmd_run_scene(args: &[String]) -> Result<(), String> {
         .then(WasapiLoopbackCapture::start);
     let mut smtc_monitor = bundle.renderer.uses_media().then(SmtcMediaMonitor::start);
     let mut media_rev = 0u64;
+    #[cfg(target_os = "linux")]
+    let mut media_timeline_rev = 0u64;
     let master_vol = (volume_pct as f32 / 100.0).clamp(0.0, 1.0);
     let sound_specs = bundle.renderer.take_sound_specs();
     // Skip spinning up the sound decoding/playback thread completely when managed by `frame-ui`
@@ -754,6 +761,10 @@ pub(crate) fn cmd_run_scene(args: &[String]) -> Result<(), String> {
                             });
                             bundle_opt = Some(rebuilt);
                             media_rev = 0;
+                            #[cfg(target_os = "linux")]
+                            {
+                                media_timeline_rev = 0;
+                            }
                             static_frame_painted = false;
                         }
                         TrayCommand::Exit => {
@@ -793,6 +804,11 @@ pub(crate) fn cmd_run_scene(args: &[String]) -> Result<(), String> {
                 // Sound player owns its decoded tracks independently; drop redundant reloaded bytes.
                 let _ = rebuilt.renderer.take_sound_specs();
                 bundle_opt = Some(rebuilt);
+                #[cfg(target_os = "linux")]
+                {
+                    media_rev = 0;
+                    media_timeline_rev = 0;
+                }
                 static_frame_painted = false;
             }
             if manual_paused || ev.all_monitors_paused() {
@@ -869,6 +885,10 @@ pub(crate) fn cmd_run_scene(args: &[String]) -> Result<(), String> {
                     let _ = rebuilt.renderer.take_sound_specs();
                     bundle_opt = Some(rebuilt);
                     media_rev = 0;
+                    #[cfg(target_os = "linux")]
+                    {
+                        media_timeline_rev = 0;
+                    }
                 }
                 if let Some(ref audio) = audio_capture {
                     audio.set_paused(false);
@@ -930,10 +950,22 @@ pub(crate) fn cmd_run_scene(args: &[String]) -> Result<(), String> {
         if let Some(ref audio) = audio_capture {
             bundle.renderer.set_audio_spectrum(audio.snapshot());
         }
+        #[cfg(not(target_os = "linux"))]
         if let Some(ref smtc) = smtc_monitor
             && let Some(snap) = smtc.snapshot_if_changed(&mut media_rev)
         {
             bundle.renderer.dispatch_media(&snap);
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(ref smtc) = smtc_monitor {
+            // Read the timeline revision first so a subsequent full snapshot always includes
+            // that update. Reading it second could consume a newer timeline without dispatch.
+            let timeline = smtc.timeline_if_changed(&mut media_timeline_rev);
+            if let Some(snap) = smtc.snapshot_if_changed(&mut media_rev) {
+                bundle.renderer.dispatch_media(&snap);
+            } else if let Some((position, duration)) = timeline {
+                bundle.renderer.dispatch_media_timeline(position, duration);
+            }
         }
         let cursor = if bundle.renderer.needs_cursor_tracking() {
             host.sample_cursor_now().cloned()

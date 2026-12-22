@@ -494,6 +494,24 @@ impl SceneScriptEngine {
         });
     }
 
+    /// Dispatches a Linux media timeline update without repeating metadata or playback callbacks.
+    #[cfg(target_os = "linux")]
+    pub fn dispatch_media_timeline(&mut self, position_sec: f64, duration_sec: f64) {
+        if !self.uses_media {
+            return;
+        }
+        let _ = self.with_timeout(|ctx| {
+            let dispatch: Function = ctx
+                .globals()
+                .get("__weDispatchMediaTimeline")
+                .map_err(|e| ScriptError::RuntimeInit(e.to_string()))?;
+            dispatch
+                .call::<_, ()>((position_sec, duration_sec))
+                .map_err(|e| ScriptError::RuntimeInit(e.to_string()))?;
+            Ok(())
+        });
+    }
+
     /// Compiles one SceneScript property into an isolated scope, injects resolved
     /// `scriptproperties` overrides, executes `init(initial_value)` if exported, and returns
     /// `(handle, value_after_init)`.
@@ -1335,6 +1353,44 @@ export function update() {
             ..Default::default()
         });
         assert_eq!(engine.update_string(h, ""), "42/210");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn media_timeline_updates_do_not_repeat_other_callbacks() {
+        let props = BTreeMap::new();
+        let mut engine = SceneScriptEngine::new((1920, 1080), &props).expect("init engine");
+        let script = r#"
+let properties = 0, playback = 0, status = 0, timeline = '';
+export function mediaPropertiesChanged(ev) { properties++; }
+export function mediaPlaybackChanged(ev) { playback++; }
+export function mediaStatusChanged(ev) { status++; }
+export function mediaTimelineChanged(ev) { timeline = ev.position + '/' + ev.duration; }
+export function update() {
+    return properties + ':' + playback + ':' + status + ':' + timeline;
+}
+"#;
+        let (h, _) = engine
+            .compile_property(
+                "media.text",
+                script,
+                None,
+                &props,
+                &ScriptValue::String(String::new()),
+                &ScriptLayerInfo::default(),
+            )
+            .expect("compile media listeners");
+
+        engine.dispatch_media(&MediaMetadataSnapshot {
+            position_sec: 1.0,
+            duration_sec: 20.0,
+            ..Default::default()
+        });
+        assert_eq!(engine.update_string(h, ""), "1:1:1:1/20");
+        engine.dispatch_media_timeline(5.0, 20.0);
+        assert_eq!(engine.update_string(h, ""), "1:1:1:5/20");
+        engine.dispatch_media_timeline(0.0, 30.0);
+        assert_eq!(engine.update_string(h, ""), "1:1:1:0/30");
     }
 
     #[test]

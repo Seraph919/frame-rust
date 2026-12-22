@@ -4673,6 +4673,22 @@ impl SceneRenderer {
         }
     }
 
+    /// Dispatches a Linux media timeline update to SceneScript listeners.
+    #[cfg(target_os = "linux")]
+    pub fn dispatch_media_timeline(&self, position_sec: f64, duration_sec: f64) {
+        if let Some(se_cell) = &self.script_engine {
+            let mut se = se_cell.borrow_mut();
+            se.dispatch_media_timeline(position_sec, duration_sec);
+            let ops = se.take_scene_ops();
+            self.pending_layer_ops.borrow_mut().extend(ops.layer_ops);
+            self.pending_sound_triggers
+                .borrow_mut()
+                .extend(ops.sound_triggers);
+            let muts = se.take_layer_mutations();
+            apply_layer_mutations(&self.nodes, &mut self.dynamic_nodes.borrow_mut(), &muts);
+        }
+    }
+
     fn cursor_world_pos(&self, norm_x: f32, norm_y: f32) -> [f32; 3] {
         match self.camera_mode {
             SceneCameraMode::Ortho => [

@@ -969,9 +969,12 @@ dependencies = [
 name = "frame-audio"
 version = "2.5.0"
 dependencies = [
+ "async-io",
+ "futures-lite",
  "rodio",
  "tracing",
  "windows 0.101.0",
+ "zbus",
 ]
 
 [[package]]
